@@ -59,6 +59,7 @@ fn dependency_audit_and_install_target() {
         "terminal core must reuse alacritty_terminal"
     );
     assert!(repo_path("LICENSE").is_file());
+    assert!(repo_path("assets/plus.png").is_file());
 
     let makefile = fs::read_to_string(repo_path("Makefile")).unwrap();
     assert!(makefile.contains("target/release/foxycat-terminal"));
