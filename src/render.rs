@@ -43,6 +43,8 @@ pub fn tab_bar_height(tokens: &FoxyTheme) -> f32 {
     (tokens.typography.font_size_body + tokens.spacing.small * 4.0).max(34.0)
 }
 
+const TAB_PLUS_ICON: &[u8] = include_bytes!("../assets/plus.png");
+
 fn tab_bar_style(tokens: &FoxyTheme) -> foxycat_ui::iced::widget::container::Style {
     foxycat_ui::iced::widget::container::Style {
         text_color: Some(token_color(tokens.colors.text)),
@@ -578,7 +580,9 @@ impl Program<Message> for TerminalCanvas<'_> {
 
 pub(crate) fn view_terminal<'a>(app: &'a TerminalApp) -> Element<'a, Message> {
     use foxycat_ui::iced::widget::canvas as canvas_widget;
-    use foxycat_ui::iced::widget::{button, column, container, row, scrollable, text};
+    use foxycat_ui::iced::widget::{
+        button, column, container, image as image_widget, row, scrollable, text,
+    };
     use foxycat_ui::{icons, style};
 
     let tokens = &app.tokens;
@@ -611,14 +615,20 @@ pub(crate) fn view_terminal<'a>(app: &'a TerminalApp) -> Element<'a, Message> {
                 .height(14.0),
         )
         .on_press(Message::CloseTab(index))
-        .padding([4.0, 4.0])
+        .padding([5.0, 5.0])
         .style(move |_, status| style::toggle_button(&close_tokens, false, status));
-        tab_widgets.push(row![tab_button, close_button].spacing(1.0).into());
+        tab_widgets.push(
+            row![tab_button, close_button]
+                .spacing(1.0)
+                .align_y(Alignment::Center)
+                .into(),
+        );
     }
     let new_tokens = tokens.clone();
-    let new_tab_button = button(text("+").size(body_size))
+    let plus_handle = foxycat_ui::iced::widget::image::Handle::from_bytes(TAB_PLUS_ICON);
+    let new_tab_button = button(image_widget(plus_handle).width(14.0).height(14.0))
         .on_press(Message::NewTab)
-        .padding([4.0, 8.0])
+        .padding([5.0, 5.0])
         .style(move |_, status| style::toggle_button(&new_tokens, false, status));
     tab_widgets.push(new_tab_button.into());
 
