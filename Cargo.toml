@@ -1,0 +1,30 @@
+[package]
+name = "foxycat-terminal"
+description = "FoxyCat terminal emulator implementing SPEC-TERM-001"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/FoxyCat-dev/foxycat-terminal"
+publish = false
+
+[features]
+default = ["tiny-skia"]
+tiny-skia = ["foxycat-ui/tiny-skia"]
+gpu = ["foxycat-ui/wgpu"]
+
+[dependencies]
+alacritty_terminal = "0.26"
+foxycat-config = { git = "https://github.com/FoxyCat-dev/foxycat-common", rev = "28133b55de39300c4a135c6e828773cb44069344", package = "foxycat-config" }
+foxycat-theme = { git = "https://github.com/FoxyCat-dev/foxycat-common", rev = "28133b55de39300c4a135c6e828773cb44069344", package = "foxycat-theme" }
+foxycat-ui = { git = "https://github.com/FoxyCat-dev/foxycat-common", rev = "28133b55de39300c4a135c6e828773cb44069344", package = "foxycat-ui", default-features = false }
+futures = "0.3"
+iced = { version = "0.14", default-features = false, features = ["canvas"] }
+iced_core = "0.14"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3"
