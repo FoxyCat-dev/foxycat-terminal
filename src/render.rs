@@ -11,7 +11,8 @@ use foxycat_ui::iced::mouse;
 use foxycat_ui::iced::widget::canvas::{self, Program};
 use foxycat_ui::iced::widget::text::{LineHeight, Shaping};
 use foxycat_ui::iced::{
-    Alignment, Color, Element, Length, Pixels, Point, Rectangle, Renderer, Size, Theme,
+    Alignment, Background, Border, Color, Element, Length, Pixels, Point, Rectangle, Renderer,
+    Size, Theme,
 };
 use foxycat_ui::{style, theme::Theme as FoxyTheme};
 use iced_core::text::Alignment as TextAlignment;
@@ -39,7 +40,20 @@ impl CellMetrics {
 }
 
 pub fn tab_bar_height(tokens: &FoxyTheme) -> f32 {
-    (tokens.typography.font_size_body + tokens.spacing.small * 2.0).max(28.0)
+    (tokens.typography.font_size_body + tokens.spacing.small * 4.0).max(34.0)
+}
+
+fn tab_bar_style(tokens: &FoxyTheme) -> foxycat_ui::iced::widget::container::Style {
+    foxycat_ui::iced::widget::container::Style {
+        text_color: Some(token_color(tokens.colors.text)),
+        background: Some(Background::Color(token_color(tokens.colors.surface))),
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 0.0.into(),
+        },
+        ..Default::default()
+    }
 }
 
 fn iced_color(rgb: Rgb) -> Color {
@@ -440,8 +454,8 @@ fn draw_focus_border(app: &TerminalApp, frame: &mut canvas::Frame, rect: Rectang
     if !focused {
         return;
     }
-    let color = token_color(app.tokens.colors.primary);
-    let thickness = 2.0;
+    let color = token_color(app.tokens.colors.focus_ring);
+    let thickness = 1.5;
     frame.fill_rectangle(
         Point::new(rect.x, rect.y),
         Size::new(rect.width, thickness),
@@ -470,7 +484,11 @@ fn draw_dividers(
     dividers: &[DividerLayout],
     metrics: CellMetrics,
 ) {
-    let color = token_color(app.tokens.colors.border);
+    let color = token_color(style::mix(
+        app.tokens.colors.background,
+        app.tokens.colors.border,
+        0.35,
+    ));
     for divider in dividers {
         let area = grid_pixel_rect(divider.area, metrics);
         match divider.direction {
@@ -584,14 +602,8 @@ pub(crate) fn view_terminal<'a>(app: &'a TerminalApp) -> Element<'a, Message> {
         .align_y(Alignment::Center);
         let tab_button = button(tab_content)
             .on_press(Message::SelectTab(index))
-            .padding([gap, tokens.spacing.small])
-            .style(move |_, status| {
-                if active {
-                    style::primary_button(&tab_tokens, status)
-                } else {
-                    style::secondary_button(&tab_tokens, status)
-                }
-            });
+            .padding([4.0, 8.0])
+            .style(move |_, status| style::toggle_button(&tab_tokens, active, status));
         let close_tokens = tokens.clone();
         let close_button = button(
             icons::icon_from(tokens, |icons| &icons.close)
@@ -599,18 +611,20 @@ pub(crate) fn view_terminal<'a>(app: &'a TerminalApp) -> Element<'a, Message> {
                 .height(14.0),
         )
         .on_press(Message::CloseTab(index))
-        .padding([gap, gap])
-        .style(move |_, status| style::secondary_button(&close_tokens, status));
+        .padding([4.0, 4.0])
+        .style(move |_, status| style::toggle_button(&close_tokens, false, status));
         tab_widgets.push(row![tab_button, close_button].spacing(1.0).into());
     }
     let new_tokens = tokens.clone();
     let new_tab_button = button(text("+").size(body_size))
         .on_press(Message::NewTab)
-        .padding([gap, tokens.spacing.small])
-        .style(move |_, status| style::secondary_button(&new_tokens, status));
+        .padding([4.0, 8.0])
+        .style(move |_, status| style::toggle_button(&new_tokens, false, status));
     tab_widgets.push(new_tab_button.into());
 
-    let tab_row = row(tab_widgets).spacing(gap).align_y(Alignment::Center);
+    let tab_row = row(tab_widgets)
+        .spacing(tokens.spacing.small)
+        .align_y(Alignment::Center);
     let tab_scroll = scrollable(tab_row)
         .horizontal()
         .width(Length::Fill)
@@ -619,8 +633,8 @@ pub(crate) fn view_terminal<'a>(app: &'a TerminalApp) -> Element<'a, Message> {
     let tab_bar = container(tab_scroll)
         .width(Length::Fill)
         .height(Length::Fixed(tab_height))
-        .padding([gap, tokens.spacing.small])
-        .style(move |_| style::surface(&tab_bar_tokens));
+        .padding([4.0, 8.0])
+        .style(move |_| tab_bar_style(&tab_bar_tokens));
 
     let app_canvas = canvas_widget(TerminalCanvas { app })
         .width(Length::Fill)

@@ -14,9 +14,9 @@ gpu = ["foxycat-ui/wgpu"]
 
 [dependencies]
 alacritty_terminal = "0.26"
-foxycat-config = { git = "https://github.com/FoxyCat-dev/foxycat-common", rev = "28133b55de39300c4a135c6e828773cb44069344", package = "foxycat-config" }
-foxycat-theme = { git = "https://github.com/FoxyCat-dev/foxycat-common", rev = "28133b55de39300c4a135c6e828773cb44069344", package = "foxycat-theme" }
-foxycat-ui = { git = "https://github.com/FoxyCat-dev/foxycat-common", rev = "28133b55de39300c4a135c6e828773cb44069344", package = "foxycat-ui", default-features = false }
+foxycat-config = { git = "https://github.com/FoxyCat-dev/foxycat-common", rev = "d1dbe374f2c15d87ccf8e19f2d34c3652573ceb0", package = "foxycat-config" }
+foxycat-theme = { git = "https://github.com/FoxyCat-dev/foxycat-common", rev = "d1dbe374f2c15d87ccf8e19f2d34c3652573ceb0", package = "foxycat-theme" }
+foxycat-ui = { git = "https://github.com/FoxyCat-dev/foxycat-common", rev = "d1dbe374f2c15d87ccf8e19f2d34c3652573ceb0", package = "foxycat-ui", default-features = false }
 futures = "0.3"
 iced = { version = "0.14", default-features = false, features = ["canvas"] }
 iced_core = "0.14"
