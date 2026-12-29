@@ -579,11 +579,10 @@ impl Program<Message> for TerminalCanvas<'_> {
 }
 
 pub(crate) fn view_terminal<'a>(app: &'a TerminalApp) -> Element<'a, Message> {
+    use components::ActionButtonOptions;
     use foxycat_ui::iced::widget::canvas as canvas_widget;
-    use foxycat_ui::iced::widget::{
-        button, column, container, image as image_widget, row, scrollable, text,
-    };
-    use foxycat_ui::{icons, style};
+    use foxycat_ui::iced::widget::{column, container, row, scrollable, text};
+    use foxycat_ui::{components, icons, style};
 
     let tokens = &app.tokens;
     let tab_height = app.tab_bar_height;
@@ -595,7 +594,6 @@ pub(crate) fn view_terminal<'a>(app: &'a TerminalApp) -> Element<'a, Message> {
         let active = index == app.workspace.active_tab;
         let title = app.tab_title(tab);
         let truncated = crate::app::truncate_tab_title(&title, 24);
-        let tab_tokens = tokens.clone();
         let tab_content = row![
             icons::icon_from(tokens, |icons| &icons.terminal)
                 .width(14.0)
@@ -604,19 +602,20 @@ pub(crate) fn view_terminal<'a>(app: &'a TerminalApp) -> Element<'a, Message> {
         ]
         .spacing(gap)
         .align_y(Alignment::Center);
-        let tab_button = button(tab_content)
-            .on_press(Message::SelectTab(index))
-            .padding([4.0, 8.0])
-            .style(move |_, status| style::toggle_button(&tab_tokens, active, status));
-        let close_tokens = tokens.clone();
-        let close_button = button(
-            icons::icon_from(tokens, |icons| &icons.close)
-                .width(14.0)
-                .height(14.0),
-        )
-        .on_press(Message::CloseTab(index))
-        .padding([5.0, 5.0])
-        .style(move |_, status| style::toggle_button(&close_tokens, false, status));
+        let tab_button = components::action_button(
+            tokens,
+            tab_content,
+            Message::SelectTab(index),
+            ActionButtonOptions::toggle(active).padding([4.0, 8.0]),
+        );
+        let close_button = components::icon_button_sized(
+            tokens,
+            icons::icon_handle(&tokens.icons.close),
+            14.0,
+            5.0,
+            Message::CloseTab(index),
+            false,
+        );
         tab_widgets.push(
             row![tab_button, close_button]
                 .spacing(1.0)
@@ -624,12 +623,9 @@ pub(crate) fn view_terminal<'a>(app: &'a TerminalApp) -> Element<'a, Message> {
                 .into(),
         );
     }
-    let new_tokens = tokens.clone();
     let plus_handle = foxycat_ui::iced::widget::image::Handle::from_bytes(TAB_PLUS_ICON);
-    let new_tab_button = button(image_widget(plus_handle).width(14.0).height(14.0))
-        .on_press(Message::NewTab)
-        .padding([5.0, 5.0])
-        .style(move |_, status| style::toggle_button(&new_tokens, false, status));
+    let new_tab_button =
+        components::icon_button_sized(tokens, plus_handle, 14.0, 5.0, Message::NewTab, false);
     tab_widgets.push(new_tab_button.into());
 
     let tab_row = row(tab_widgets)
