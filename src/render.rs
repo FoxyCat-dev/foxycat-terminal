@@ -16,6 +16,10 @@ use foxycat_ui::iced::{
 };
 use foxycat_ui::{style, theme::Theme as FoxyTheme};
 use iced_core::text::Alignment as TextAlignment;
+use iced_core::{
+    Clipboard, Event, Layout, Shell, Vector, Widget, layout, overlay, renderer,
+    widget::{Operation, Tree, tree},
+};
 
 use crate::app::{Message, TerminalApp};
 use crate::model::{DividerLayout, GridRect, SplitDirection};
@@ -578,6 +582,115 @@ impl Program<Message> for TerminalCanvas<'_> {
     }
 }
 
+/// Wrapper around the terminal canvas that requests IME text input for the
+/// focused window (`FR-TERM-017`) while delegating all widget behavior to the
+/// inner canvas.
+struct ImeCanvas<'a> {
+    canvas: foxycat_ui::iced::widget::Canvas<TerminalCanvas<'a>, Message>,
+    app: &'a TerminalApp,
+}
+
+impl<'a> Widget<Message, Theme, Renderer> for ImeCanvas<'a> {
+    fn size(&self) -> Size<Length> {
+        self.canvas.size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.canvas.size_hint()
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.canvas.layout(tree, renderer, limits)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.canvas
+            .draw(tree, renderer, theme, style, layout, cursor, viewport);
+    }
+
+    fn tag(&self) -> tree::Tag {
+        self.canvas.tag()
+    }
+
+    fn state(&self) -> tree::State {
+        self.canvas.state()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        self.canvas.children()
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        self.canvas.diff(tree);
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        self.canvas.operate(tree, layout, renderer, operation);
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        self.canvas.update(
+            tree, event, layout, cursor, renderer, clipboard, shell, viewport,
+        );
+        let input_method = self.app.ime_input_method();
+        shell.request_input_method(&input_method);
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &Renderer,
+    ) -> mouse::Interaction {
+        self.canvas
+            .mouse_interaction(tree, layout, cursor, viewport, renderer)
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, Message, Theme, Renderer>> {
+        self.canvas
+            .overlay(tree, layout, renderer, viewport, translation)
+    }
+}
+
 pub(crate) fn view_terminal<'a>(app: &'a TerminalApp) -> Element<'a, Message> {
     use components::ActionButtonOptions;
     use foxycat_ui::iced::widget::canvas as canvas_widget;
@@ -642,9 +755,12 @@ pub(crate) fn view_terminal<'a>(app: &'a TerminalApp) -> Element<'a, Message> {
         .padding([4.0, 8.0])
         .style(move |_| tab_bar_style(&tab_bar_tokens));
 
-    let app_canvas = canvas_widget(TerminalCanvas { app })
-        .width(Length::Fill)
-        .height(Length::Fill);
+    let app_canvas = Element::new(ImeCanvas {
+        canvas: canvas_widget(TerminalCanvas { app })
+            .width(Length::Fill)
+            .height(Length::Fill),
+        app,
+    });
     let root_tokens = tokens.clone();
     container(
         column![tab_bar, app_canvas]
