@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::event::{Event as TermEvent, WindowSize};
-use alacritty_terminal::grid::Scroll;
+use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Point as GridPoint, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::TermMode;
@@ -21,7 +21,7 @@ use foxycat_ui::iced::mouse::{self, Button, Cursor, Event as MouseEvent, ScrollD
 use foxycat_ui::iced::widget::canvas;
 use foxycat_ui::iced::window::{self, Event as WindowEvent};
 use foxycat_ui::iced::{
-    self, Element, Event as IcedEvent, Rectangle, Size, Subscription, Task, Theme,
+    self, Element, Event as IcedEvent, Point, Rectangle, Size, Subscription, Task, Theme,
 };
 use foxycat_ui::shell::{
     ExWlSettings, ExWlShellCustomAction, ExWlShellCustomActionWithId, IcedXdgWindowSettings,
@@ -29,7 +29,7 @@ use foxycat_ui::shell::{
 };
 use foxycat_ui::style;
 use foxycat_ui::theme::Theme as FoxyTheme;
-use iced_core::input_method::Event as InputMethodEvent;
+use iced_core::input_method::{Event as InputMethodEvent, InputMethod, Preedit, Purpose};
 use tracing::{debug, info};
 
 use crate::config::{TerminalConfig, load_terminal_config};
@@ -126,9 +126,18 @@ fn raw_event_filter(
         IcedEvent::Keyboard(KeyboardEvent::ModifiersChanged(modifiers)) => {
             Some(Message::ModifiersChanged(modifiers))
         }
+        IcedEvent::InputMethod(InputMethodEvent::Opened) => Some(Message::ImeOpened { window }),
+        IcedEvent::InputMethod(InputMethodEvent::Preedit(text, selection)) => {
+            Some(Message::ImePreedit {
+                window,
+                text,
+                selection,
+            })
+        }
         IcedEvent::InputMethod(InputMethodEvent::Commit(text)) => {
             Some(Message::ImeCommit { window, text })
         }
+        IcedEvent::InputMethod(InputMethodEvent::Closed) => Some(Message::ImeClosed { window }),
         IcedEvent::Window(WindowEvent::Focused) => Some(Message::WindowFocusChanged {
             window,
             focused: true,
@@ -166,6 +175,17 @@ pub(crate) enum Message {
     ImeCommit {
         window: window::Id,
         text: String,
+    },
+    ImeOpened {
+        window: window::Id,
+    },
+    ImePreedit {
+        window: window::Id,
+        text: String,
+        selection: Option<std::ops::Range<usize>>,
+    },
+    ImeClosed {
+        window: window::Id,
     },
     SelectTab(usize),
     CloseTab(usize),
@@ -251,6 +271,7 @@ pub struct TerminalApp {
     pub(crate) window_size: Size,
     pub(crate) tab_bar_height: f32,
     pub(crate) focused: bool,
+    pub(crate) ime_preedit: Option<Preedit>,
     pub(crate) blink_visible: bool,
     modifiers: Modifiers,
     next_pane_id: PaneId,
@@ -369,6 +390,7 @@ pub fn run_terminal(locale: Locale, launch: LaunchSpec) -> Result<(), String> {
             window_size,
             tab_bar_height: tab_height,
             focused: true,
+            ime_preedit: None,
             blink_visible: true,
             modifiers: Modifiers::NONE,
             next_pane_id: 2,
@@ -456,6 +478,52 @@ impl TerminalApp {
 
     fn window_title(&self, _window: window::Id) -> Option<String> {
         Some(self.active_tab_title())
+    }
+
+    /// Cursor rectangle in window logical coordinates for Wayland text-input
+    /// (`FR-TERM-017`). Disabled while unfocused or when the active pane has
+    /// no running process.
+    pub(crate) fn ime_cursor_rect(&self) -> Option<Rectangle> {
+        if !self.focused {
+            return None;
+        }
+        let active = self.workspace.active_pane();
+        let pane = self.panes.get(&active)?;
+        if !pane.has_process() {
+            return None;
+        }
+        let layout = self
+            .active_layouts()
+            .into_iter()
+            .find(|layout| layout.pane == active)?;
+        let (col, row) = pane.with_term(|term| {
+            let columns = term.columns().max(1);
+            let rows = term.screen_lines().max(1);
+            let offset = term.grid().display_offset() as i32;
+            let cursor = term.renderable_content().cursor.point;
+            let col = (cursor.column.0).min(columns - 1);
+            let row = (cursor.line.0 + offset).clamp(0, rows as i32 - 1) as usize;
+            (col, row)
+        })?;
+        Some(ime_cursor_rect_for(
+            self.metrics,
+            self.tab_bar_height,
+            layout.rect,
+            col,
+            row,
+        ))
+    }
+
+    /// Current IME strategy for the focused terminal canvas.
+    pub(crate) fn ime_input_method(&self) -> InputMethod<&str> {
+        let Some(cursor) = self.ime_cursor_rect() else {
+            return InputMethod::Disabled;
+        };
+        InputMethod::Enabled {
+            cursor,
+            purpose: Purpose::Terminal,
+            preedit: self.ime_preedit.as_ref().map(|preedit| preedit.as_ref()),
+        }
     }
 
     fn view(&self, _window: window::Id) -> Element<'_, Message> {
@@ -565,6 +633,7 @@ impl TerminalApp {
                 if self.window.is_some_and(|id| id != window) {
                     return Task::none();
                 }
+                self.ime_preedit = None;
                 if let Some(bytes) = encode_text(&text)
                     && let Some(pane) = self.panes.get(&self.workspace.active_pane())
                     && pane.has_process()
@@ -572,6 +641,36 @@ impl TerminalApp {
                     pane.scroll_display(Scroll::Bottom);
                     pane.write_bytes(bytes);
                     self.blink_visible = true;
+                }
+                Task::none()
+            }
+            Message::ImeOpened { window } => {
+                if self.window.is_none_or(|id| id == window) {
+                    self.ime_preedit = None;
+                }
+                Task::none()
+            }
+            Message::ImePreedit {
+                window,
+                text,
+                selection,
+            } => {
+                if self.window.is_none_or(|id| id == window) {
+                    self.ime_preedit = if text.is_empty() {
+                        None
+                    } else {
+                        Some(Preedit {
+                            content: text,
+                            selection,
+                            text_size: None,
+                        })
+                    };
+                }
+                Task::none()
+            }
+            Message::ImeClosed { window } => {
+                if self.window.is_none_or(|id| id == window) {
+                    self.ime_preedit = None;
                 }
                 Task::none()
             }
@@ -668,6 +767,9 @@ impl TerminalApp {
             }
         }
         self.focused = focused;
+        if !focused {
+            self.ime_preedit = None;
+        }
         self.blink_visible = true;
         self.update_focus_states();
         Task::none()
@@ -1371,6 +1473,24 @@ fn viewport_point(row: usize, col: usize, display_offset: usize) -> GridPoint {
     alacritty_terminal::term::viewport_to_point(display_offset, GridPoint::new(row, Column(col)))
 }
 
+/// Converts the active pane's grid cell into a window-coordinate cursor
+/// rectangle below the tab bar (`FR-TERM-017`).
+pub(crate) fn ime_cursor_rect_for(
+    metrics: CellMetrics,
+    tab_bar_height: f32,
+    pane_rect: GridRect,
+    col: usize,
+    row: usize,
+) -> Rectangle {
+    Rectangle::new(
+        Point::new(
+            (pane_rect.x + col) as f32 * metrics.width,
+            tab_bar_height + (pane_rect.y + row) as f32 * metrics.height,
+        ),
+        Size::new(metrics.width, metrics.height),
+    )
+}
+
 impl SplitNode {
     pub fn pane_ids(&self, out: &mut Vec<PaneId>) {
         match self {
@@ -1438,6 +1558,7 @@ mod tests {
             window_size: Size::new(width, height),
             tab_bar_height: tab_height,
             focused: true,
+            ime_preedit: None,
             blink_visible: true,
             modifiers: Modifiers::NONE,
             next_pane_id: 2,
@@ -1749,6 +1870,7 @@ mod tests {
             window_size: Size::new(576.0, 390.0),
             tab_bar_height: tab_height,
             focused: true,
+            ime_preedit: None,
             blink_visible: true,
             modifiers: Modifiers::NONE,
             next_pane_id: 6,
@@ -1825,5 +1947,100 @@ mod tests {
             modifiers: Modifiers::CTRL | Modifiers::SHIFT,
             text: Some("C".to_owned()),
         });
+    }
+
+    /// REQ: FR-TERM-017 — IME preedit state, commit clearing, focus/close
+    /// cleanup, window filtering, and cursor rectangle geometry below the tab
+    /// bar and pane layout.
+    #[test]
+    fn ime_preedit_state_and_cursor_rect() {
+        let metrics = CellMetrics::from_font_size(12.0);
+        let rect = ime_cursor_rect_for(
+            metrics,
+            34.0,
+            GridRect {
+                x: 2,
+                y: 1,
+                width: 40,
+                height: 20,
+            },
+            3,
+            4,
+        );
+        assert_eq!(rect.x, 5.0 * metrics.width);
+        assert_eq!(rect.y, 34.0 + 5.0 * metrics.height);
+        assert_eq!(rect.width, metrics.width);
+        assert_eq!(rect.height, metrics.height);
+
+        let mut app = test_app();
+        let window = app.window.unwrap();
+        assert!(matches!(app.ime_input_method(), InputMethod::Disabled));
+        let _ = app.update(Message::ImeOpened { window });
+        assert!(app.ime_preedit.is_none());
+        let _ = app.update(Message::ImePreedit {
+            window,
+            text: "にほ".to_owned(),
+            selection: Some(0..3),
+        });
+        assert_eq!(
+            app.ime_preedit
+                .as_ref()
+                .map(|preedit| preedit.content.as_str()),
+            Some("にほ")
+        );
+        assert!(
+            app.ime_preedit
+                .as_ref()
+                .is_some_and(|p| p.selection == Some(0..3))
+        );
+
+        let _ = app.update(Message::ImePreedit {
+            window,
+            text: String::new(),
+            selection: None,
+        });
+        assert!(app.ime_preedit.is_none());
+        let _ = app.update(Message::ImePreedit {
+            window,
+            text: "あ".to_owned(),
+            selection: None,
+        });
+        let _ = app.update(Message::ImeCommit {
+            window,
+            text: "日本".to_owned(),
+        });
+        assert!(app.ime_preedit.is_none());
+
+        let _ = app.update(Message::ImePreedit {
+            window,
+            text: "い".to_owned(),
+            selection: None,
+        });
+        let _ = app.update(Message::ImeClosed { window });
+        assert!(app.ime_preedit.is_none());
+
+        let _ = app.update(Message::ImePreedit {
+            window,
+            text: "う".to_owned(),
+            selection: None,
+        });
+        let _ = app.update(Message::WindowFocusChanged {
+            window,
+            focused: false,
+        });
+        assert!(app.ime_preedit.is_none());
+        assert!(!app.focused);
+        let _ = app.update(Message::WindowFocusChanged {
+            window,
+            focused: true,
+        });
+
+        let other_window = window::Id::unique();
+        let _ = app.update(Message::ImePreedit {
+            window: other_window,
+            text: "え".to_owned(),
+            selection: None,
+        });
+        assert!(app.ime_preedit.is_none());
     }
 }
