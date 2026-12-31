@@ -18,7 +18,7 @@ foxycat-config = { git = "https://github.com/FoxyCat-dev/foxycat-common", rev = 
 foxycat-theme = { git = "https://github.com/FoxyCat-dev/foxycat-common", rev = "ce70baa6c2e210a5430357b42e7556e58d1bef65", package = "foxycat-theme" }
 foxycat-ui = { git = "https://github.com/FoxyCat-dev/foxycat-common", rev = "ce70baa6c2e210a5430357b42e7556e58d1bef65", package = "foxycat-ui", default-features = false }
 futures = "0.3"
-iced = { version = "0.14", default-features = false, features = ["canvas"] }
+iced = { version = "0.14", default-features = false, features = ["advanced", "canvas"] }
 iced_core = "0.14"
 libc = "0.2"
 serde = { version = "1", features = ["derive"] }

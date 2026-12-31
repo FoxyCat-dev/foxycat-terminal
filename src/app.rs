@@ -453,12 +453,18 @@ pub fn run_terminal(locale: Locale, launch: LaunchSpec) -> Result<(), String> {
 
 impl TerminalApp {
     pub(crate) fn active_layouts(&self) -> Vec<PaneLayout> {
+        if self.workspace.tabs.is_empty() {
+            return Vec::new();
+        }
         self.workspace
             .active()
             .layout(self.grid_cols, self.grid_rows)
     }
 
     pub(crate) fn active_dividers(&self) -> Vec<DividerLayout> {
+        if self.workspace.tabs.is_empty() {
+            return Vec::new();
+        }
         self.workspace
             .active()
             .dividers(self.grid_cols, self.grid_rows)
@@ -473,7 +479,10 @@ impl TerminalApp {
     }
 
     fn active_tab_title(&self) -> String {
-        self.tab_title(self.workspace.active())
+        self.workspace
+            .tabs
+            .get(self.workspace.active_tab)
+            .map_or_else(|| "foxycat-terminal".to_owned(), |tab| self.tab_title(tab))
     }
 
     fn window_title(&self, _window: window::Id) -> Option<String> {
@@ -485,6 +494,9 @@ impl TerminalApp {
     /// no running process.
     pub(crate) fn ime_cursor_rect(&self) -> Option<Rectangle> {
         if !self.focused {
+            return None;
+        }
+        if self.workspace.tabs.is_empty() {
             return None;
         }
         let active = self.workspace.active_pane();
@@ -543,6 +555,9 @@ impl TerminalApp {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        if self.window.is_none() && self.workspace.tabs.is_empty() {
+            return Task::none();
+        }
         match message {
             Message::NewBaseWindow { .. } => Task::none(),
             Message::WindowResized(window, size) => {
@@ -757,13 +772,15 @@ impl TerminalApp {
         if self.focused == focused {
             return Task::none();
         }
-        let pane_id = self.workspace.active_pane();
-        if let Some(pane) = self.panes.get(&pane_id)
-            && pane.has_process()
-        {
-            let modes = pane.mode();
-            if let Some(bytes) = encode_focus(focused, modes) {
-                pane.write_bytes(bytes);
+        if let Some(tab) = self.workspace.tabs.get(self.workspace.active_tab) {
+            let pane_id = tab.active_pane;
+            if let Some(pane) = self.panes.get(&pane_id)
+                && pane.has_process()
+            {
+                let modes = pane.mode();
+                if let Some(bytes) = encode_focus(focused, modes) {
+                    pane.write_bytes(bytes);
+                }
             }
         }
         self.focused = focused;
@@ -776,13 +793,20 @@ impl TerminalApp {
     }
 
     fn update_focus_states(&self) {
-        let active = self.workspace.active_pane();
+        let active = self
+            .workspace
+            .tabs
+            .get(self.workspace.active_tab)
+            .map(|tab| tab.active_pane);
         for (id, pane) in &self.panes {
-            pane.set_focused(self.focused && *id == active);
+            pane.set_focused(self.focused && active == Some(*id));
         }
     }
 
     fn handle_action(&mut self, action: KeyAction) -> Task<Message> {
+        if self.workspace.tabs.is_empty() {
+            return Task::none();
+        }
         match action {
             KeyAction::NewTab => self.add_tab(),
             KeyAction::ClosePane => self.close_pane(self.workspace.active_pane()),
@@ -928,9 +952,10 @@ impl TerminalApp {
 
     fn close_window(&mut self) -> Task<Message> {
         // Dropping pane processes signals process groups with SIGHUP and shuts
-        // down PTY event loops.
+        // down PTY event loops. Keep the workspace tabs alive until
+        // `WindowClosed` so queued title/IME updates cannot index an empty tab
+        // list before the runtime exits.
         self.panes.clear();
-        self.workspace.tabs.clear();
         let close = self
             .window
             .take()
